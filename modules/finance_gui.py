@@ -3,7 +3,7 @@
 from datetime import datetime
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor, QPainter, QPen
+from PySide6.QtGui import QColor, QFont, QPainter, QPen
 from PySide6.QtWidgets import (
     QDialog,
     QFrame,
@@ -27,19 +27,38 @@ from PySide6.QtWidgets import (
 from modules.finance_drv import FinanceDrv, PositionRow
 
 
+THEME = {
+    "bg": "#101113",
+    "panel": "#17181b",
+    "panel_alt": "#1d1f23",
+    "panel_soft": "#23262b",
+    "border": "#34383f",
+    "text": "#f4ead4",
+    "text_soft": "#c9bea5",
+    "text_muted": "#9e937c",
+    "accent": "#c8a44f",
+    "accent_hover": "#ddb965",
+    "accent_soft": "#5b4a20",
+    "danger": "#a45c4b",
+    "danger_hover": "#bb6b57",
+    "success": "#7da06d",
+    "selection": "#524116",
+}
+
+
 class PieChartWidget(QWidget):
     """根据持仓和子弹数据绘制饼状图。"""
 
     COLORS = [
-        QColor("#4E79A7"),
-        QColor("#F28E2B"),
-        QColor("#59A14F"),
-        QColor("#E15759"),
-        QColor("#76B7B2"),
-        QColor("#EDC948"),
-        QColor("#B07AA1"),
-        QColor("#9C755F"),
-        QColor("#BAB0AC"),
+        QColor("#c8a44f"),
+        QColor("#5f7a9a"),
+        QColor("#6e8f63"),
+        QColor("#9b6b52"),
+        QColor("#8d7a56"),
+        QColor("#4e6975"),
+        QColor("#8a6f8f"),
+        QColor("#71665c"),
+        QColor("#a6997c"),
     ]
 
     def __init__(self, parent=None):
@@ -58,26 +77,33 @@ class PieChartWidget(QWidget):
         """绘制饼图和图例。"""
         cPainter = QPainter(self)
         cPainter.setRenderHint(QPainter.Antialiasing)
-        cPainter.fillRect(self.rect(), QColor("#FFFFFF"))
+        cPainter.fillRect(self.rect(), QColor(THEME["panel"]))
 
         fTotal = sum(fValue for _, fValue in self.cItems)
         if fTotal <= 0:
-            cPainter.setPen(QColor("#666666"))
+            cPainter.setPen(QColor(THEME["text_muted"]))
             cPainter.drawText(self.rect(), Qt.AlignCenter, "暂无数据")
             return
 
-        cPieRect = self.rect().adjusted(12, 12, -120, -48)
+        iLegendWidth = 120
+        iPadding = 12
+        iAvailableWidth = self.width() - iLegendWidth - iPadding * 3
+        iAvailableHeight = self.height() - iPadding * 2
+        iPieSize = max(10, min(iAvailableWidth, iAvailableHeight))
+        iPieX = iPadding + max(0, (iAvailableWidth - iPieSize) // 2)
+        iPieY = iPadding + max(0, (iAvailableHeight - iPieSize) // 2)
+        cPieRect = self.rect().adjusted(iPieX, iPieY, -(self.width() - iPieX - iPieSize), -(self.height() - iPieY - iPieSize))
         iStart = 90 * 16
         for iIndex, (sName, fValue) in enumerate(self.cItems):
             iSpan = int(round(360 * 16 * fValue / fTotal))
             cPainter.setBrush(self.COLORS[iIndex % len(self.COLORS)])
-            cPainter.setPen(QPen(QColor("#FFFFFF"), 1))
+            cPainter.setPen(QPen(QColor(THEME["panel"]), 1))
             cPainter.drawPie(cPieRect, iStart, -iSpan)
             iStart -= iSpan
 
         iLegendX = self.width() - 106
         iLegendY = 18
-        cPainter.setPen(QColor("#222222"))
+        cPainter.setPen(QColor(THEME["text"]))
         for iIndex, (sName, fValue) in enumerate(self.cItems[:8]):
             cColor = self.COLORS[iIndex % len(self.COLORS)]
             cPainter.fillRect(iLegendX, iLegendY + iIndex * 22, 10, 10, cColor)
@@ -98,6 +124,7 @@ class FinancePage(QWidget):
         self.cTablePortfolioMap = {}
         self.cSelectedTable = None
         self._InitUi()
+        self._ApplyTheme()
         self.RefreshData()
 
     def _InitUi(self):
@@ -109,10 +136,14 @@ class FinancePage(QWidget):
         self.cDateEdit.setPlaceholderText(self._TodayText())
         self.cImportBtn = QPushButton("导入 Obsidian")
         self.cPreviewBtn = QPushButton("生成同步预览")
-        self.cSyncBtn = QPushButton("确认同步")
         self.cNewDayBtn = QPushButton("复制最新为新日期")
         self.cAddRowBtn = QPushButton("新增行")
         self.cDelRowBtn = QPushButton("删除行")
+        self.cImportBtn.setProperty("role", "secondary")
+        self.cPreviewBtn.setProperty("role", "primary")
+        self.cNewDayBtn.setProperty("role", "secondary")
+        self.cAddRowBtn.setProperty("role", "secondary")
+        self.cDelRowBtn.setProperty("role", "danger")
         cToolLayout.addWidget(QLabel("新日期"))
         cToolLayout.addWidget(self.cDateEdit)
         cToolLayout.addWidget(self.cNewDayBtn)
@@ -121,17 +152,19 @@ class FinancePage(QWidget):
         cToolLayout.addStretch()
         cToolLayout.addWidget(self.cImportBtn)
         cToolLayout.addWidget(self.cPreviewBtn)
-        cToolLayout.addWidget(self.cSyncBtn)
         cRootLayout.addLayout(cToolLayout)
 
         self.cSplitter = QSplitter(Qt.Horizontal)
         self.cDateList = QListWidget()
+        self.cDateList.setObjectName("dateList")
         self.cDateList.setContextMenuPolicy(Qt.CustomContextMenu)
         self.cSplitter.addWidget(self.cDateList)
 
         self.cScrollArea = QScrollArea()
         self.cScrollArea.setWidgetResizable(True)
+        self.cScrollArea.setObjectName("contentScroll")
         self.cContent = QWidget()
+        self.cContent.setObjectName("contentRoot")
         self.cContentLayout = QVBoxLayout(self.cContent)
         self.cContentLayout.setAlignment(Qt.AlignTop)
         self.cScrollArea.setWidget(self.cContent)
@@ -141,7 +174,6 @@ class FinancePage(QWidget):
 
         self.cImportBtn.clicked.connect(self.ImportObsidian)
         self.cPreviewBtn.clicked.connect(self.BuildPreview)
-        self.cSyncBtn.clicked.connect(self.SyncPreview)
         self.cNewDayBtn.clicked.connect(self.CloneLatest)
         self.cAddRowBtn.clicked.connect(self.AddRow)
         self.cDelRowBtn.clicked.connect(self.DelRow)
@@ -159,25 +191,219 @@ class FinancePage(QWidget):
         else:
             self.RefreshTables()
 
+    def _ApplyTheme(self):
+        """应用黑金主题样式。"""
+        self.setStyleSheet(
+            f"""
+            QWidget {{
+                background: {THEME["bg"]};
+                color: {THEME["text"]};
+            }}
+            QLabel {{
+                color: {THEME["text"]};
+            }}
+            QLineEdit {{
+                background: {THEME["panel_alt"]};
+                color: {THEME["text"]};
+                border: 1px solid {THEME["border"]};
+                border-radius: 6px;
+                padding: 8px 10px;
+                selection-background-color: {THEME["selection"]};
+            }}
+            QLineEdit:focus {{
+                border: 1px solid {THEME["accent"]};
+            }}
+            QPushButton {{
+                background: {THEME["panel_soft"]};
+                color: {THEME["text"]};
+                border: 1px solid {THEME["border"]};
+                border-radius: 7px;
+                padding: 8px 14px;
+            }}
+            QPushButton:hover {{
+                border: 1px solid {THEME["accent"]};
+                color: {THEME["accent_hover"]};
+            }}
+            QPushButton[role="primary"] {{
+                background: {THEME["accent"]};
+                color: #15120c;
+                border: 1px solid {THEME["accent_hover"]};
+                font-weight: 600;
+            }}
+            QPushButton[role="primary"]:hover {{
+                background: {THEME["accent_hover"]};
+                color: #15120c;
+            }}
+            QPushButton[role="danger"] {{
+                background: {THEME["danger"]};
+                color: {THEME["text"]};
+                border: 1px solid {THEME["danger_hover"]};
+            }}
+            QPushButton[role="danger"]:hover {{
+                background: {THEME["danger_hover"]};
+                color: #fff4ef;
+            }}
+            QListWidget#dateList {{
+                background: {THEME["panel"]};
+                border: 1px solid {THEME["border"]};
+                border-radius: 10px;
+                padding: 6px;
+                outline: 0;
+            }}
+            QListWidget#dateList::item {{
+                background: transparent;
+                color: {THEME["text_soft"]};
+                border: 1px solid transparent;
+                border-radius: 6px;
+                padding: 8px 10px;
+                margin: 2px 0;
+            }}
+            QListWidget#dateList::item:hover {{
+                background: {THEME["panel_soft"]};
+                color: {THEME["text"]};
+            }}
+            QListWidget#dateList::item:selected {{
+                background: {THEME["selection"]};
+                color: {THEME["accent_hover"]};
+                border: 1px solid {THEME["accent"]};
+            }}
+            QScrollArea#contentScroll {{
+                background: transparent;
+                border: none;
+            }}
+            QWidget#contentRoot {{
+                background: {THEME["bg"]};
+            }}
+            QMenu {{
+                background: {THEME["panel"]};
+                color: {THEME["text"]};
+                border: 1px solid {THEME["border"]};
+                padding: 6px;
+            }}
+            QMenu::item {{
+                padding: 8px 18px;
+                border-radius: 5px;
+            }}
+            QMenu::item:selected {{
+                background: {THEME["selection"]};
+                color: {THEME["accent_hover"]};
+            }}
+            QScrollBar:vertical {{
+                background: {THEME["panel"]};
+                width: 12px;
+                margin: 0;
+            }}
+            QScrollBar::handle:vertical {{
+                background: {THEME["panel_soft"]};
+                border-radius: 6px;
+                min-height: 24px;
+            }}
+            QScrollBar::handle:vertical:hover {{
+                background: {THEME["accent_soft"]};
+            }}
+            QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{
+                height: 0px;
+            }}
+            """
+        )
+
+    def _ApplyDialogTheme(self, cWidget):
+        """给弹窗应用黑金主题。"""
+        cWidget.setStyleSheet(
+            f"""
+            QWidget {{
+                background: {THEME["panel"]};
+                color: {THEME["text"]};
+            }}
+            QLabel {{
+                color: {THEME["text"]};
+            }}
+            QTextEdit {{
+                background: {THEME["panel_alt"]};
+                color: {THEME["text"]};
+                border: 1px solid {THEME["border"]};
+                border-radius: 8px;
+                selection-background-color: {THEME["selection"]};
+            }}
+            QPushButton {{
+                background: {THEME["panel_soft"]};
+                color: {THEME["text"]};
+                border: 1px solid {THEME["border"]};
+                border-radius: 7px;
+                padding: 8px 14px;
+            }}
+            QPushButton:hover {{
+                border: 1px solid {THEME["accent"]};
+                color: {THEME["accent_hover"]};
+            }}
+            QPushButton[role="primary"] {{
+                background: {THEME["accent"]};
+                color: #15120c;
+                border: 1px solid {THEME["accent_hover"]};
+                font-weight: 600;
+            }}
+            QPushButton[role="danger"] {{
+                background: {THEME["danger"]};
+                color: {THEME["text"]};
+                border: 1px solid {THEME["danger_hover"]};
+            }}
+            """
+        )
+
+    def _ShowInfo(self, sTitle, sText):
+        """显示信息弹窗。"""
+        cMsgBox = QMessageBox(self)
+        cMsgBox.setWindowTitle(sTitle)
+        cMsgBox.setIcon(QMessageBox.Information)
+        cMsgBox.setText(sText)
+        self._ApplyDialogTheme(cMsgBox)
+        cMsgBox.exec()
+
+    def _ShowWarning(self, sTitle, sText):
+        """显示警告弹窗。"""
+        cMsgBox = QMessageBox(self)
+        cMsgBox.setWindowTitle(sTitle)
+        cMsgBox.setIcon(QMessageBox.Warning)
+        cMsgBox.setText(sText)
+        self._ApplyDialogTheme(cMsgBox)
+        cMsgBox.exec()
+
+    def _ShowError(self, sTitle, sText):
+        """显示错误弹窗。"""
+        cMsgBox = QMessageBox(self)
+        cMsgBox.setWindowTitle(sTitle)
+        cMsgBox.setIcon(QMessageBox.Critical)
+        cMsgBox.setText(sText)
+        self._ApplyDialogTheme(cMsgBox)
+        cMsgBox.exec()
+
+    def _AskQuestion(self, sTitle, sText):
+        """显示确认弹窗。"""
+        cMsgBox = QMessageBox(self)
+        cMsgBox.setWindowTitle(sTitle)
+        cMsgBox.setIcon(QMessageBox.Question)
+        cMsgBox.setText(sText)
+        cYesBtn = cMsgBox.addButton("确认", QMessageBox.AcceptRole)
+        cYesBtn.setProperty("role", "primary")
+        cNoBtn = cMsgBox.addButton("取消", QMessageBox.RejectRole)
+        self._ApplyDialogTheme(cMsgBox)
+        cMsgBox.exec()
+        return cMsgBox.clickedButton() == cYesBtn
+
     def ImportObsidian(self):
         """从 Obsidian 文档导入记录。"""
         try:
             iCount = self.cDrv.ImportFromMarkdown()
             self.RefreshData()
-            QMessageBox.information(self, "导入完成", f"已导入 {iCount} 天记录")
+            self._ShowInfo("导入完成", f"已导入 {iCount} 天记录")
         except Exception as cErr:
             if "未同步修改" in str(cErr):
-                iRet = QMessageBox.question(
-                    self,
-                    "本地修改未同步",
-                    "本地存在未同步修改，是否强制从 Obsidian 导入并覆盖本地数据？",
-                )
-                if iRet == QMessageBox.Yes:
+                if self._AskQuestion("本地修改未同步", "本地存在未同步修改，是否强制从 Obsidian 导入并覆盖本地数据？"):
                     iCount = self.cDrv.ImportFromMarkdown(bForce=True)
                     self.RefreshData()
-                    QMessageBox.information(self, "导入完成", f"已导入 {iCount} 天记录")
+                    self._ShowInfo("导入完成", f"已导入 {iCount} 天记录")
                     return
-            QMessageBox.critical(self, "导入失败", str(cErr))
+            self._ShowError("导入失败", str(cErr))
 
     def BuildPreview(self):
         """生成同步预览文件。"""
@@ -186,22 +412,27 @@ class FinancePage(QWidget):
             sContent = cPath.read_text(encoding="utf-8")
             self._ShowPreviewDialog(cPath, sContent)
         except Exception as cErr:
-            QMessageBox.critical(self, "预览失败", str(cErr))
+            self._ShowError("预览失败", str(cErr))
 
     def SyncPreview(self):
         """确认后将预览文件同步到 Obsidian。"""
+        self._RunSyncFlow()
+
+    def _RunSyncFlow(self):
+        """执行同步流程，成功时返回 True。"""
         cReport = self.cDrv.CheckObsidianConflict()
         if cReport.bHasConflict:
             self._HandleSyncConflict(cReport)
-            return
-        iRet = QMessageBox.question(self, "确认同步", "确认用预览文件覆盖 Obsidian 文档？覆盖前会自动备份。")
-        if iRet != QMessageBox.Yes:
-            return
+            return False
+        if not self._AskQuestion("确认同步", "确认用预览文件覆盖 Obsidian 文档？覆盖前会自动备份。"):
+            return False
         try:
             self.cDrv.SyncPreviewToObsidian()
-            QMessageBox.information(self, "同步完成", "已同步到 Obsidian")
+            self._ShowInfo("同步完成", "已同步到 Obsidian")
+            return True
         except Exception as cErr:
-            QMessageBox.critical(self, "同步失败", str(cErr))
+            self._ShowError("同步失败", str(cErr))
+            return False
 
     def CloneLatest(self):
         """复制最新记录作为新日期。"""
@@ -219,7 +450,7 @@ class FinancePage(QWidget):
                 self.cDrv.CloneLatestAsDate(sDate)
             self.RefreshData()
         except Exception as cErr:
-            QMessageBox.critical(self, "新增失败", str(cErr))
+            self._ShowError("新增失败", str(cErr))
 
     def ShowDateContextMenu(self, cPos):
         """显示日期列表右键菜单。"""
@@ -239,15 +470,13 @@ class FinancePage(QWidget):
         if cItem is None:
             return
         sDate = cItem.text().strip()
-        iRet = QMessageBox.question(
-            self,
+        if not self._AskQuestion(
             "确认删除日期",
             f"确认删除日期 {sDate} 的本地记录？\n删除后需要重新生成同步预览并确认同步，Obsidian 原文档才会真正删除该日期。",
-        )
-        if iRet != QMessageBox.Yes:
+        ):
             return
         if not self.cDrv.DeleteRecordByDate(sDate):
-            QMessageBox.warning(self, "删除失败", f"未找到日期 {sDate} 的记录")
+            self._ShowWarning("删除失败", f"未找到日期 {sDate} 的记录")
             return
         self.RefreshData()
 
@@ -257,7 +486,7 @@ class FinancePage(QWidget):
         if cPortfolio is None:
             cPortfolio = self._FirstPortfolio()
         if cPortfolio is None:
-            QMessageBox.warning(self, "无法新增", "当前日期没有可用仓位")
+            self._ShowWarning("无法新增", "当前日期没有可用仓位")
             return
         iInsert = len(cPortfolio.rows)
         for iIndex, cRow in enumerate(cPortfolio.rows):
@@ -275,7 +504,7 @@ class FinancePage(QWidget):
             return
         cPortfolio, cRow = cMap
         if cRow.bSummary:
-            QMessageBox.warning(self, "无法删除", "汇总行不能删除")
+            self._ShowWarning("无法删除", "汇总行不能删除")
             return
         cPortfolio.rows.remove(cRow)
         self.cDrv.MarkLocalChanged()
@@ -331,8 +560,21 @@ class FinancePage(QWidget):
     def _AddPortfolioSection(self, cAccount, cPortfolio):
         """新增一个账户-仓位独立展示区。"""
         cSection = QFrame()
-        cSection.setFrameShape(QFrame.StyledPanel)
-        cSection.setLineWidth(1)
+        cSection.setProperty("sectionCard", "true")
+        cSection.setStyleSheet(
+            f"""
+            QFrame[sectionCard="true"] {{
+                background: {THEME["panel"]};
+                border: 1px solid {THEME["border"]};
+                border-radius: 10px;
+            }}
+            QLabel[sectionTitle="true"] {{
+                color: {THEME["accent_hover"]};
+                font-size: 16px;
+                font-weight: 600;
+            }}
+            """
+        )
         cSectionLayout = QVBoxLayout(cSection)
 
         sTitle = f"{cAccount.name}"
@@ -342,7 +584,7 @@ class FinancePage(QWidget):
         if fTotal:
             sTitle += f" / {self._FmtAmount(fTotal)}"
         cTitle = QLabel(sTitle)
-        cTitle.setStyleSheet("font-size: 16px; font-weight: 600;")
+        cTitle.setProperty("sectionTitle", "true")
         cSectionLayout.addWidget(cTitle)
 
         cBodyLayout = QHBoxLayout()
@@ -360,6 +602,7 @@ class FinancePage(QWidget):
         cDialog = QDialog(self)
         cDialog.setWindowTitle("同步预览")
         cDialog.resize(980, 720)
+        self._ApplyDialogTheme(cDialog)
 
         cLayout = QVBoxLayout(cDialog)
         cPathLabel = QLabel(f"预览文件: {cPath}")
@@ -374,12 +617,21 @@ class FinancePage(QWidget):
 
         cButtonLayout = QHBoxLayout()
         cButtonLayout.addStretch()
+        cSyncBtn = QPushButton("确认同步")
+        cSyncBtn.setProperty("role", "primary")
+        cSyncBtn.clicked.connect(lambda: self._SyncFromPreviewDialog(cDialog))
+        cButtonLayout.addWidget(cSyncBtn)
         cCloseBtn = QPushButton("关闭")
         cCloseBtn.clicked.connect(cDialog.accept)
         cButtonLayout.addWidget(cCloseBtn)
         cLayout.addLayout(cButtonLayout)
 
         cDialog.exec()
+
+    def _SyncFromPreviewDialog(self, cDialog):
+        """从预览弹窗触发同步，成功后关闭弹窗。"""
+        if self._RunSyncFlow():
+            cDialog.accept()
 
     def _AskCloneMode(self, sDate):
         """询问已有日期的复制处理方式。"""
@@ -388,8 +640,10 @@ class FinancePage(QWidget):
         cMsgBox.setIcon(QMessageBox.Warning)
         cMsgBox.setText(f"{sDate} 已存在记录，选择如何处理。")
         cOverwriteBtn = cMsgBox.addButton("覆盖", QMessageBox.AcceptRole)
+        cOverwriteBtn.setProperty("role", "primary")
         cMergeBtn = cMsgBox.addButton("合并", QMessageBox.ActionRole)
         cCancelBtn = cMsgBox.addButton("取消", QMessageBox.RejectRole)
+        self._ApplyDialogTheme(cMsgBox)
         cMsgBox.exec()
         cClicked = cMsgBox.clickedButton()
         if cClicked == cOverwriteBtn:
@@ -406,14 +660,16 @@ class FinancePage(QWidget):
         cMsgBox.setText("Obsidian 文档在导入后发生了变化。")
         cMsgBox.setInformativeText(self._FormatConflictReport(cReport))
         cImportBtn = cMsgBox.addButton("重新导入 Obsidian", QMessageBox.AcceptRole)
+        cImportBtn.setProperty("role", "primary")
         cPreviewBtn = cMsgBox.addButton("保留本地并重新生成预览", QMessageBox.ActionRole)
         cCancelBtn = cMsgBox.addButton("取消", QMessageBox.RejectRole)
+        self._ApplyDialogTheme(cMsgBox)
         cMsgBox.exec()
         cClicked = cMsgBox.clickedButton()
         if cClicked == cImportBtn:
             iCount = self.cDrv.ImportFromMarkdown(bForce=True)
             self.RefreshData()
-            QMessageBox.information(self, "导入完成", f"已导入 {iCount} 天记录")
+            self._ShowInfo("导入完成", f"已导入 {iCount} 天记录")
             return
         if cClicked == cPreviewBtn:
             cPath = self.cDrv.BuildMarkdownPreview()
@@ -442,24 +698,26 @@ class FinancePage(QWidget):
         cTable.setMinimumHeight(120)
         cTable.setAlternatingRowColors(True)
         cTable.setStyleSheet(
-            """
+            f"""
             QTableWidget {
-                background: #ffffff;
-                alternate-background-color: #f7faf9;
-                color: #1f2933;
-                gridline-color: #d7dee4;
-                selection-background-color: #d9f0ed;
-                selection-color: #102a2a;
+                background: {THEME["panel_alt"]};
+                alternate-background-color: {THEME["panel_soft"]};
+                color: {THEME["text"]};
+                border: 1px solid {THEME["border"]};
+                border-radius: 8px;
+                gridline-color: {THEME["border"]};
+                selection-background-color: {THEME["selection"]};
+                selection-color: {THEME["accent_hover"]};
             }
             QTableWidget::item:selected {
-                background: #d9f0ed;
-                color: #102a2a;
+                background: {THEME["selection"]};
+                color: {THEME["accent_hover"]};
             }
             QHeaderView::section {
-                background: #eef3f2;
-                color: #1f2933;
-                border: 1px solid #d7dee4;
-                padding: 4px;
+                background: {THEME["panel"]};
+                color: {THEME["accent"]};
+                border: 1px solid {THEME["border"]};
+                padding: 6px 4px;
                 font-weight: 600;
             }
             """
@@ -488,6 +746,11 @@ class FinancePage(QWidget):
                 cItem = QTableWidgetItem(sValue)
                 if cRow.bSummary:
                     cItem.setFlags(cItem.flags() & ~Qt.ItemIsEditable)
+                    cItem.setForeground(QColor(THEME["accent_hover"]))
+                    cItem.setBackground(QColor(THEME["accent_soft"]))
+                    cFont = QFont()
+                    cFont.setBold(True)
+                    cItem.setFont(cFont)
                 cTable.setItem(iRow, iCol, cItem)
         cTable.blockSignals(False)
         cTable.resizeColumnsToContents()
