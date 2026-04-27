@@ -15,3 +15,14 @@
 - 优化表格选中态颜色，避免系统深色高亮导致文字不可读。
 - 增加本地 Codex skills：`create-feature-plan` 和 `auto-git-commit`。
 - 验证：`python test/test_finance_markdown_parser.py` 通过，源码编译检查通过。
+
+### 1.2 增加更完整的冲突检测与合并
+**创建日期**: 2026-04-27
+
+**来源文件**: `plans/1.feature_development_plan.md`
+
+**新增文件**:
+- `plans/plan_entries/1.2-conflict-detection-merge.md` - 实现计划
+
+**概述**:
+规划复制新日期、导入 Obsidian、同步 Obsidian 三个流程中的冲突检测与合并策略，目标是避免静默覆盖已有日期和本地未同步修改。
