@@ -58,6 +58,25 @@ class DailyRecord:
     accounts: list[Account] = field(default_factory=list)
 
 
+@dataclass
+class ConflictItem:
+    """单个冲突项。"""
+
+    level: str
+    key: str
+    localValue: str
+    remoteValue: str
+    note: str = ""
+
+
+@dataclass
+class ConflictReport:
+    """冲突检测报告。"""
+
+    bHasConflict: bool = False
+    items: list[ConflictItem] = field(default_factory=list)
+
+
 class FinanceMarkdownParser:
     """解析和生成理财记录 Markdown。"""
 
@@ -254,13 +273,13 @@ class FinanceDrv:
         """加载本地结构化数据。"""
         if not self.cDataPath.exists():
             self.cRecords = []
-            self.cMeta = {}
+            self.cMeta = self._DefaultMeta()
             self.Save()
             return
         with self.cDataPath.open("r", encoding="utf-8") as cFile:
             cData = json.load(cFile)
         self.cRecords = [self._DailyFromDict(cItem) for cItem in cData.get("records", [])]
-        self.cMeta = cData.get("meta", {})
+        self.cMeta = self._MergeMeta(cData.get("meta", {}))
 
     def Save(self):
         """保存本地结构化数据。"""
@@ -272,17 +291,22 @@ class FinanceDrv:
         with self.cDataPath.open("w", encoding="utf-8") as cFile:
             json.dump(cData, cFile, ensure_ascii=False, indent=2)
 
-    def ImportFromMarkdown(self, sPath=None):
+    def ImportFromMarkdown(self, sPath=None, bForce=False):
         """从 Obsidian Markdown 导入记录并保存到本地数据。"""
+        if self.cMeta.get("bHasUnsyncedChanges") and not bForce:
+            raise RuntimeError("本地存在未同步修改，请确认是否强制导入覆盖本地数据")
         cPath = Path(sPath or self.cConfig.Get("obsidianMarkdownPath"))
         sContent = cPath.read_text(encoding="utf-8")
         self.cRecords = self.cParser.Parse(sContent)
-        self.cMeta = {
+        self.cMeta = self._MergeMeta(
+            {
             "sourceMarkdownPath": str(cPath),
             "sourceHash": self._HashText(sContent),
             "sourceMtime": cPath.stat().st_mtime,
             "lastImportAt": datetime.now().isoformat(timespec="seconds"),
-        }
+            "bHasUnsyncedChanges": False,
+            }
+        )
         self.Save()
         self.cLogger.Info(f"已导入 Markdown 记录: {cPath}")
         return len(self.cRecords)
@@ -290,6 +314,7 @@ class FinanceDrv:
     def BuildMarkdownPreview(self):
         """自动重算数据后生成同步预览文件，不覆盖 Obsidian 原文件。"""
         self.RecalculateRecords()
+        self.cMeta["lastPreviewAt"] = datetime.now().isoformat(timespec="seconds")
         self.Save()
         sContent = self.cParser.Render(self.cRecords)
         self.cPreviewPath.parent.mkdir(parents=True, exist_ok=True)
@@ -303,6 +328,10 @@ class FinanceDrv:
         cTargetPath = Path(self.cConfig.Get("obsidianMarkdownPath"))
         if not cSourcePath.exists():
             raise FileNotFoundError("请先生成同步预览文件")
+
+        cReport = self.CheckObsidianConflict()
+        if cReport.bHasConflict:
+            raise RuntimeError("Obsidian 文档已在导入后发生变化，请先处理冲突再同步")
 
         if cTargetPath.exists():
             sCurrentContent = cTargetPath.read_text(encoding="utf-8")
@@ -319,12 +348,58 @@ class FinanceDrv:
         self.cMeta["sourceHash"] = self._HashText(sContent)
         self.cMeta["sourceMtime"] = cTargetPath.stat().st_mtime
         self.cMeta["lastSyncAt"] = datetime.now().isoformat(timespec="seconds")
+        self.cMeta["bHasUnsyncedChanges"] = False
         self.Save()
         self.cLogger.Info(f"已同步预览到 Obsidian: {cTargetPath}")
 
     def GetRecords(self):
         """返回所有每日记录。"""
         return self.cRecords
+
+    def HasDate(self, sDate):
+        """判断指定日期是否已存在。"""
+        return any(cRecord.date == sDate for cRecord in self.cRecords)
+
+    def MarkLocalChanged(self):
+        """标记本地数据已修改且未同步。"""
+        if not hasattr(self, "cMeta") or self.cMeta is None:
+            self.cMeta = self._DefaultMeta()
+        else:
+            self.cMeta = self._MergeMeta(self.cMeta)
+        self.cMeta["lastLocalEditAt"] = datetime.now().isoformat(timespec="seconds")
+        self.cMeta["bHasUnsyncedChanges"] = True
+        self.Save()
+
+    def BuildCloneConflictReport(self, sDate):
+        """为复制新日期生成冲突报告。"""
+        cRecord = self.GetRecordByDate(sDate)
+        if cRecord is None:
+            return ConflictReport(False, [])
+        cItems = [
+            ConflictItem(
+                level="date",
+                key=sDate,
+                localValue=f"账户 {len(cRecord.accounts)} 个",
+                remoteValue="将复制最新记录到该日期",
+                note="目标日期已存在",
+            )
+        ]
+        return ConflictReport(True, cItems)
+
+    def CheckObsidianConflict(self):
+        """检查 Obsidian 源文档是否在导入后发生变化。"""
+        cPath = Path(self.cConfig.Get("obsidianMarkdownPath"))
+        if not cPath.exists():
+            return ConflictReport(False, [])
+
+        sCurrentContent = cPath.read_text(encoding="utf-8")
+        sCurrentHash = self._HashText(sCurrentContent)
+        sLastHash = self.cMeta.get("sourceHash")
+        if not sLastHash or sCurrentHash == sLastHash:
+            return ConflictReport(False, [])
+
+        cRemoteRecords = self.cParser.Parse(sCurrentContent)
+        return self._BuildRecordConflictReport(self.cRecords, cRemoteRecords)
 
     def RecalculateRecords(self):
         """重算全部记录中的后值、变动、持有和子弹。"""
@@ -346,7 +421,14 @@ class FinanceDrv:
             return None
         return self.cRecords[0]
 
-    def CloneLatestAsDate(self, sDate):
+    def GetRecordByDate(self, sDate):
+        """获取指定日期记录。"""
+        for cRecord in self.cRecords:
+            if cRecord.date == sDate:
+                return cRecord
+        return None
+
+    def CloneLatestAsDate(self, sDate, sMode="cancel"):
         """复制最新记录作为指定日期的新记录，并将上一日后值初始化为当日前值。"""
         cLatest = self.GetLatestRecord()
         if cLatest is None:
@@ -355,8 +437,26 @@ class FinanceDrv:
             cRecord = self._DailyFromDict(asdict(cLatest))
             cRecord.date = sDate
             self._ResetClonedRecord(cRecord)
-        self.AddRecord(cRecord)
-        return cRecord
+
+        cExisting = self.GetRecordByDate(sDate)
+        if cExisting is None:
+            self.AddRecord(cRecord)
+            self.MarkLocalChanged()
+            return cRecord
+
+        if sMode == "cancel":
+            return None
+        if sMode == "overwrite":
+            self.AddRecord(cRecord)
+            self.MarkLocalChanged()
+            return cRecord
+        if sMode == "merge":
+            cMerged = self.MergeRecord(cExisting, cRecord)
+            self.AddRecord(cMerged)
+            self.RecalculateRecords()
+            self.MarkLocalChanged()
+            return cMerged
+        raise ValueError(f"不支持的复制模式: {sMode}")
 
     def _ResetClonedRecord(self, cRecord):
         """重置复制记录，使其成为新一天的初始状态。"""
@@ -367,6 +467,131 @@ class FinanceDrv:
                     cRow.action = "--" if not cRow.bSummary else ""
                     cRow.change = "0.00%"
                     cRow.note = ""
+
+    def MergeRecord(self, cBaseRecord, cIncomingRecord):
+        """将来源记录合并到目标记录。"""
+        cMerged = self._DailyFromDict(asdict(cBaseRecord))
+        cAccountMap = {cAccount.name: cAccount for cAccount in cMerged.accounts}
+
+        for cIncomingAccount in cIncomingRecord.accounts:
+            cTargetAccount = cAccountMap.get(cIncomingAccount.name)
+            if cTargetAccount is None:
+                cMerged.accounts.append(self._AccountFromDict(asdict(cIncomingAccount)))
+                cAccountMap[cIncomingAccount.name] = cMerged.accounts[-1]
+                continue
+
+            cPortfolioMap = {cPortfolio.name: cPortfolio for cPortfolio in cTargetAccount.portfolios}
+            for cIncomingPortfolio in cIncomingAccount.portfolios:
+                cTargetPortfolio = cPortfolioMap.get(cIncomingPortfolio.name)
+                if cTargetPortfolio is None:
+                    cTargetAccount.portfolios.append(self._PortfolioFromDict(asdict(cIncomingPortfolio)))
+                    cPortfolioMap[cIncomingPortfolio.name] = cTargetAccount.portfolios[-1]
+                    continue
+
+                cRowKeys = {
+                    self._RowKey(cRow): cRow
+                    for cRow in cTargetPortfolio.rows
+                    if not cRow.bSummary
+                }
+                iInsert = self._SummaryInsertIndex(cTargetPortfolio.rows)
+                for cIncomingRow in cIncomingPortfolio.rows:
+                    if cIncomingRow.bSummary:
+                        continue
+                    if self._RowKey(cIncomingRow) in cRowKeys:
+                        continue
+                    cTargetPortfolio.rows.insert(iInsert, self._RowFromDict(asdict(cIncomingRow)))
+                    iInsert += 1
+
+        return cMerged
+
+    def _BuildRecordConflictReport(self, cLocalRecords, cRemoteRecords):
+        """比较本地和远端记录，生成冲突摘要。"""
+        cItems = []
+        cLocalMap = {cRecord.date: cRecord for cRecord in cLocalRecords}
+        cRemoteMap = {cRecord.date: cRecord for cRecord in cRemoteRecords}
+
+        for sDate in sorted(set(cLocalMap) | set(cRemoteMap), reverse=True):
+            cLocal = cLocalMap.get(sDate)
+            cRemote = cRemoteMap.get(sDate)
+            if cLocal is None:
+                cItems.append(ConflictItem("date", sDate, "无", "Obsidian 新增日期", "远端存在而本地不存在"))
+                continue
+            if cRemote is None:
+                cItems.append(ConflictItem("date", sDate, "本地存在日期", "无", "本地存在而远端不存在"))
+                continue
+            cItems.extend(self._CompareRecord(sDate, cLocal, cRemote))
+
+        return ConflictReport(bool(cItems), cItems)
+
+    def _CompareRecord(self, sDate, cLocalRecord, cRemoteRecord):
+        """比较单日记录内容。"""
+        cItems = []
+        cLocalRows = self._FlattenRecordRows(cLocalRecord)
+        cRemoteRows = self._FlattenRecordRows(cRemoteRecord)
+
+        for sKey in sorted(set(cLocalRows) | set(cRemoteRows)):
+            sLocalValue = cLocalRows.get(sKey)
+            sRemoteValue = cRemoteRows.get(sKey)
+            if sLocalValue != sRemoteValue:
+                cItems.append(
+                    ConflictItem(
+                        level="row",
+                        key=f"{sDate} / {sKey}",
+                        localValue=sLocalValue or "无",
+                        remoteValue=sRemoteValue or "无",
+                    )
+                )
+        return cItems
+
+    def _FlattenRecordRows(self, cRecord):
+        """拉平成便于比较的行级映射。"""
+        cRows = {}
+        for cAccount in cRecord.accounts:
+            for cPortfolio in cAccount.portfolios:
+                for cRow in cPortfolio.rows:
+                    if cRow.bSummary:
+                        continue
+                    sKey = " / ".join([cAccount.name, cPortfolio.name, cRow.sector, cRow.name])
+                    cRows[sKey] = "|".join(
+                        [
+                            cRow.action,
+                            self._FmtAmount(cRow.before),
+                            self._FmtAmount(cRow.after),
+                            cRow.change,
+                            cRow.note,
+                        ]
+                    )
+        return cRows
+
+    def _DefaultMeta(self):
+        """返回默认元信息。"""
+        return {
+            "sourceMarkdownPath": "",
+            "sourceHash": "",
+            "sourceMtime": 0,
+            "lastImportAt": "",
+            "lastLocalEditAt": "",
+            "lastPreviewAt": "",
+            "lastSyncAt": "",
+            "bHasUnsyncedChanges": False,
+        }
+
+    def _MergeMeta(self, cMeta):
+        """补齐元信息默认字段。"""
+        cBase = self._DefaultMeta()
+        cBase.update(cMeta or {})
+        return cBase
+
+    def _RowKey(self, cRow):
+        """生成普通持仓行的唯一键。"""
+        return (cRow.sector.strip(), cRow.name.strip())
+
+    def _SummaryInsertIndex(self, cRows):
+        """获取普通持仓行插入位置。"""
+        for iIndex, cRow in enumerate(cRows):
+            if cRow.bSummary:
+                return iIndex
+        return len(cRows)
 
     def _RecalculatePortfolio(self, cAccount, cPortfolio):
         """重算单个仓位表格。"""
@@ -437,6 +662,10 @@ class FinanceDrv:
             return f"=={sValue}=="
         return sValue
 
+    def _FmtAmount(self, fValue):
+        """格式化金额字符串。"""
+        return self.cParser._FmtAmount(fValue)
+
     def _HashText(self, sContent):
         """计算文本哈希。"""
         return hashlib.sha256(sContent.encode("utf-8")).hexdigest()
@@ -445,31 +674,34 @@ class FinanceDrv:
         """从字典恢复每日记录对象。"""
         return DailyRecord(
             date=cData["date"],
-            accounts=[
-                Account(
-                    name=cAccount["name"],
-                    total=cAccount.get("total", 0.0),
-                    portfolios=[
-                        Portfolio(
-                            name=cPortfolio["name"],
-                            total=cPortfolio.get("total", 0.0),
-                            rows=[
-                                PositionRow(
-                                    sector=cRow.get("sector", ""),
-                                    name=cRow.get("name", ""),
-                                    action=cRow.get("action", ""),
-                                    before=cRow.get("before", 0.0),
-                                    after=cRow.get("after", 0.0),
-                                    change=cRow.get("change", ""),
-                                    note=cRow.get("note", ""),
-                                    bSummary=cRow.get("bSummary", False),
-                                )
-                                for cRow in cPortfolio.get("rows", [])
-                            ],
-                        )
-                        for cPortfolio in cAccount.get("portfolios", [])
-                    ],
-                )
-                for cAccount in cData.get("accounts", [])
-            ],
+            accounts=[self._AccountFromDict(cAccount) for cAccount in cData.get("accounts", [])],
+        )
+
+    def _AccountFromDict(self, cData):
+        """从字典恢复账户对象。"""
+        return Account(
+            name=cData["name"],
+            total=cData.get("total", 0.0),
+            portfolios=[self._PortfolioFromDict(cPortfolio) for cPortfolio in cData.get("portfolios", [])],
+        )
+
+    def _PortfolioFromDict(self, cData):
+        """从字典恢复仓位对象。"""
+        return Portfolio(
+            name=cData["name"],
+            total=cData.get("total", 0.0),
+            rows=[self._RowFromDict(cRow) for cRow in cData.get("rows", [])],
+        )
+
+    def _RowFromDict(self, cData):
+        """从字典恢复表格行对象。"""
+        return PositionRow(
+            sector=cData.get("sector", ""),
+            name=cData.get("name", ""),
+            action=cData.get("action", ""),
+            before=cData.get("before", 0.0),
+            after=cData.get("after", 0.0),
+            change=cData.get("change", ""),
+            note=cData.get("note", ""),
+            bSummary=cData.get("bSummary", False),
         )

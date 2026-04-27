@@ -163,6 +163,17 @@ class FinancePage(QWidget):
             self.RefreshData()
             QMessageBox.information(self, "导入完成", f"已导入 {iCount} 天记录")
         except Exception as cErr:
+            if "未同步修改" in str(cErr):
+                iRet = QMessageBox.question(
+                    self,
+                    "本地修改未同步",
+                    "本地存在未同步修改，是否强制从 Obsidian 导入并覆盖本地数据？",
+                )
+                if iRet == QMessageBox.Yes:
+                    iCount = self.cDrv.ImportFromMarkdown(bForce=True)
+                    self.RefreshData()
+                    QMessageBox.information(self, "导入完成", f"已导入 {iCount} 天记录")
+                    return
             QMessageBox.critical(self, "导入失败", str(cErr))
 
     def BuildPreview(self):
@@ -176,6 +187,10 @@ class FinancePage(QWidget):
 
     def SyncPreview(self):
         """确认后将预览文件同步到 Obsidian。"""
+        cReport = self.cDrv.CheckObsidianConflict()
+        if cReport.bHasConflict:
+            self._HandleSyncConflict(cReport)
+            return
         iRet = QMessageBox.question(self, "确认同步", "确认用预览文件覆盖 Obsidian 文档？覆盖前会自动备份。")
         if iRet != QMessageBox.Yes:
             return
@@ -192,7 +207,13 @@ class FinancePage(QWidget):
             sDate = self._TodayText()
             self.cDateEdit.setText(sDate)
         try:
-            self.cDrv.CloneLatestAsDate(sDate)
+            if self.cDrv.HasDate(sDate):
+                sMode = self._AskCloneMode(sDate)
+                if sMode == "cancel":
+                    return
+                self.cDrv.CloneLatestAsDate(sDate, sMode=sMode)
+            else:
+                self.cDrv.CloneLatestAsDate(sDate)
             self.RefreshData()
         except Exception as cErr:
             QMessageBox.critical(self, "新增失败", str(cErr))
@@ -211,7 +232,7 @@ class FinancePage(QWidget):
                 iInsert = iIndex
                 break
         cPortfolio.rows.insert(iInsert, PositionRow())
-        self.cDrv.Save()
+        self.cDrv.MarkLocalChanged()
         self.RefreshTables()
 
     def DelRow(self):
@@ -224,7 +245,7 @@ class FinancePage(QWidget):
             QMessageBox.warning(self, "无法删除", "汇总行不能删除")
             return
         cPortfolio.rows.remove(cRow)
-        self.cDrv.Save()
+        self.cDrv.MarkLocalChanged()
         self.RefreshTables()
 
     def SaveCell(self, cItem):
@@ -255,7 +276,7 @@ class FinancePage(QWidget):
             cRow.note = sText
         else:
             return
-        self.cDrv.Save()
+        self.cDrv.MarkLocalChanged()
         self._UpdatePieForTable(cTable)
 
     def RefreshTables(self):
@@ -326,6 +347,59 @@ class FinancePage(QWidget):
         cLayout.addLayout(cButtonLayout)
 
         cDialog.exec()
+
+    def _AskCloneMode(self, sDate):
+        """询问已有日期的复制处理方式。"""
+        cMsgBox = QMessageBox(self)
+        cMsgBox.setWindowTitle("目标日期已存在")
+        cMsgBox.setIcon(QMessageBox.Warning)
+        cMsgBox.setText(f"{sDate} 已存在记录，选择如何处理。")
+        cOverwriteBtn = cMsgBox.addButton("覆盖", QMessageBox.AcceptRole)
+        cMergeBtn = cMsgBox.addButton("合并", QMessageBox.ActionRole)
+        cCancelBtn = cMsgBox.addButton("取消", QMessageBox.RejectRole)
+        cMsgBox.exec()
+        cClicked = cMsgBox.clickedButton()
+        if cClicked == cOverwriteBtn:
+            return "overwrite"
+        if cClicked == cMergeBtn:
+            return "merge"
+        return "cancel"
+
+    def _HandleSyncConflict(self, cReport):
+        """处理同步前冲突。"""
+        cMsgBox = QMessageBox(self)
+        cMsgBox.setWindowTitle("检测到同步冲突")
+        cMsgBox.setIcon(QMessageBox.Warning)
+        cMsgBox.setText("Obsidian 文档在导入后发生了变化。")
+        cMsgBox.setInformativeText(self._FormatConflictReport(cReport))
+        cImportBtn = cMsgBox.addButton("重新导入 Obsidian", QMessageBox.AcceptRole)
+        cPreviewBtn = cMsgBox.addButton("保留本地并重新生成预览", QMessageBox.ActionRole)
+        cCancelBtn = cMsgBox.addButton("取消", QMessageBox.RejectRole)
+        cMsgBox.exec()
+        cClicked = cMsgBox.clickedButton()
+        if cClicked == cImportBtn:
+            iCount = self.cDrv.ImportFromMarkdown(bForce=True)
+            self.RefreshData()
+            QMessageBox.information(self, "导入完成", f"已导入 {iCount} 天记录")
+            return
+        if cClicked == cPreviewBtn:
+            cPath = self.cDrv.BuildMarkdownPreview()
+            sContent = cPath.read_text(encoding="utf-8")
+            self._ShowPreviewDialog(cPath, sContent)
+            return
+        if cClicked == cCancelBtn:
+            return
+
+    def _FormatConflictReport(self, cReport):
+        """格式化冲突摘要。"""
+        cLines = []
+        for cItem in cReport.items[:8]:
+            cLines.append(f"- {cItem.key}")
+            if cItem.note:
+                cLines.append(f"  {cItem.note}")
+        if len(cReport.items) > 8:
+            cLines.append(f"- 其余 {len(cReport.items) - 8} 项未展开")
+        return "\n".join(cLines)
 
     def _BuildPortfolioTable(self, cPortfolio):
         """创建单个组合的持仓表格。"""

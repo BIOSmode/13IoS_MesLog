@@ -70,6 +70,7 @@ class TestFinanceMarkdownParser(unittest.TestCase):
         cParser = FinanceMarkdownParser()
         cDrv = FinanceDrv.__new__(FinanceDrv)
         cDrv.cRecords = cParser.Parse(SAMPLE_MD)
+        cDrv.cMeta = cDrv._DefaultMeta()
         cDrv.Save = lambda: None
 
         cRecord = cDrv.CloneLatestAsDate("2026-4-25")
