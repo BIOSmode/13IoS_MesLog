@@ -1,0 +1,470 @@
+"""理财追踪页面 GUI。"""
+
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QColor, QPainter, QPen
+from PySide6.QtWidgets import (
+    QDialog,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QListWidget,
+    QMessageBox,
+    QPushButton,
+    QScrollArea,
+    QSizePolicy,
+    QSplitter,
+    QTableWidget,
+    QTableWidgetItem,
+    QTextEdit,
+    QVBoxLayout,
+    QWidget,
+)
+
+from modules.finance_drv import FinanceDrv, PositionRow
+
+
+class PieChartWidget(QWidget):
+    """根据持仓和子弹数据绘制饼状图。"""
+
+    COLORS = [
+        QColor("#4E79A7"),
+        QColor("#F28E2B"),
+        QColor("#59A14F"),
+        QColor("#E15759"),
+        QColor("#76B7B2"),
+        QColor("#EDC948"),
+        QColor("#B07AA1"),
+        QColor("#9C755F"),
+        QColor("#BAB0AC"),
+    ]
+
+    def __init__(self, parent=None):
+        """初始化饼图控件。"""
+        super().__init__(parent)
+        self.cItems = []
+        self.setMinimumSize(260, 220)
+        self.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+
+    def SetItems(self, cItems):
+        """设置饼图数据。"""
+        self.cItems = [(sName, fValue) for sName, fValue in cItems if fValue > 0]
+        self.update()
+
+    def paintEvent(self, cEvent):
+        """绘制饼图和图例。"""
+        cPainter = QPainter(self)
+        cPainter.setRenderHint(QPainter.Antialiasing)
+        cPainter.fillRect(self.rect(), QColor("#FFFFFF"))
+
+        fTotal = sum(fValue for _, fValue in self.cItems)
+        if fTotal <= 0:
+            cPainter.setPen(QColor("#666666"))
+            cPainter.drawText(self.rect(), Qt.AlignCenter, "暂无数据")
+            return
+
+        cPieRect = self.rect().adjusted(12, 12, -120, -48)
+        iStart = 90 * 16
+        for iIndex, (sName, fValue) in enumerate(self.cItems):
+            iSpan = int(round(360 * 16 * fValue / fTotal))
+            cPainter.setBrush(self.COLORS[iIndex % len(self.COLORS)])
+            cPainter.setPen(QPen(QColor("#FFFFFF"), 1))
+            cPainter.drawPie(cPieRect, iStart, -iSpan)
+            iStart -= iSpan
+
+        iLegendX = self.width() - 106
+        iLegendY = 18
+        cPainter.setPen(QColor("#222222"))
+        for iIndex, (sName, fValue) in enumerate(self.cItems[:8]):
+            cColor = self.COLORS[iIndex % len(self.COLORS)]
+            cPainter.fillRect(iLegendX, iLegendY + iIndex * 22, 10, 10, cColor)
+            fRatio = fValue / fTotal * 100
+            sLabel = f"{sName} {fRatio:.0f}%"
+            cPainter.drawText(iLegendX + 16, iLegendY + 10 + iIndex * 22, sLabel)
+
+
+class FinancePage(QWidget):
+    """理财记录查看、导入和同步页面。"""
+
+    def __init__(self):
+        """初始化页面。"""
+        super().__init__()
+        self.cDrv = FinanceDrv()
+        self.cRecords = []
+        self.cTableRowMap = {}
+        self.cTablePortfolioMap = {}
+        self.cSelectedTable = None
+        self._InitUi()
+        self.RefreshData()
+
+    def _InitUi(self):
+        """创建页面控件。"""
+        cRootLayout = QVBoxLayout(self)
+
+        cToolLayout = QHBoxLayout()
+        self.cDateEdit = QLineEdit()
+        self.cDateEdit.setPlaceholderText("2026-4-27")
+        self.cImportBtn = QPushButton("导入 Obsidian")
+        self.cPreviewBtn = QPushButton("生成同步预览")
+        self.cSyncBtn = QPushButton("确认同步")
+        self.cNewDayBtn = QPushButton("复制最新为新日期")
+        self.cAddRowBtn = QPushButton("新增行")
+        self.cDelRowBtn = QPushButton("删除行")
+        cToolLayout.addWidget(QLabel("新日期"))
+        cToolLayout.addWidget(self.cDateEdit)
+        cToolLayout.addWidget(self.cNewDayBtn)
+        cToolLayout.addWidget(self.cAddRowBtn)
+        cToolLayout.addWidget(self.cDelRowBtn)
+        cToolLayout.addStretch()
+        cToolLayout.addWidget(self.cImportBtn)
+        cToolLayout.addWidget(self.cPreviewBtn)
+        cToolLayout.addWidget(self.cSyncBtn)
+        cRootLayout.addLayout(cToolLayout)
+
+        self.cSplitter = QSplitter(Qt.Horizontal)
+        self.cDateList = QListWidget()
+        self.cSplitter.addWidget(self.cDateList)
+
+        self.cScrollArea = QScrollArea()
+        self.cScrollArea.setWidgetResizable(True)
+        self.cContent = QWidget()
+        self.cContentLayout = QVBoxLayout(self.cContent)
+        self.cContentLayout.setAlignment(Qt.AlignTop)
+        self.cScrollArea.setWidget(self.cContent)
+        self.cSplitter.addWidget(self.cScrollArea)
+        self.cSplitter.setSizes([220, 980])
+        cRootLayout.addWidget(self.cSplitter)
+
+        self.cImportBtn.clicked.connect(self.ImportObsidian)
+        self.cPreviewBtn.clicked.connect(self.BuildPreview)
+        self.cSyncBtn.clicked.connect(self.SyncPreview)
+        self.cNewDayBtn.clicked.connect(self.CloneLatest)
+        self.cAddRowBtn.clicked.connect(self.AddRow)
+        self.cDelRowBtn.clicked.connect(self.DelRow)
+        self.cDateList.currentRowChanged.connect(self.RefreshTables)
+
+    def RefreshData(self):
+        """刷新所有记录。"""
+        self.cRecords = self.cDrv.GetRecords()
+        self.cDateList.clear()
+        for cRecord in self.cRecords:
+            self.cDateList.addItem(cRecord.date)
+        if self.cRecords:
+            self.cDateList.setCurrentRow(0)
+        else:
+            self.RefreshTables()
+
+    def ImportObsidian(self):
+        """从 Obsidian 文档导入记录。"""
+        try:
+            iCount = self.cDrv.ImportFromMarkdown()
+            self.RefreshData()
+            QMessageBox.information(self, "导入完成", f"已导入 {iCount} 天记录")
+        except Exception as cErr:
+            QMessageBox.critical(self, "导入失败", str(cErr))
+
+    def BuildPreview(self):
+        """生成同步预览文件。"""
+        try:
+            cPath = self.cDrv.BuildMarkdownPreview()
+            sContent = cPath.read_text(encoding="utf-8")
+            self._ShowPreviewDialog(cPath, sContent)
+        except Exception as cErr:
+            QMessageBox.critical(self, "预览失败", str(cErr))
+
+    def SyncPreview(self):
+        """确认后将预览文件同步到 Obsidian。"""
+        iRet = QMessageBox.question(self, "确认同步", "确认用预览文件覆盖 Obsidian 文档？覆盖前会自动备份。")
+        if iRet != QMessageBox.Yes:
+            return
+        try:
+            self.cDrv.SyncPreviewToObsidian()
+            QMessageBox.information(self, "同步完成", "已同步到 Obsidian")
+        except Exception as cErr:
+            QMessageBox.critical(self, "同步失败", str(cErr))
+
+    def CloneLatest(self):
+        """复制最新记录作为新日期。"""
+        sDate = self.cDateEdit.text().strip()
+        if not sDate:
+            QMessageBox.warning(self, "缺少日期", "请填写新日期")
+            return
+        try:
+            self.cDrv.CloneLatestAsDate(sDate)
+            self.RefreshData()
+        except Exception as cErr:
+            QMessageBox.critical(self, "新增失败", str(cErr))
+
+    def AddRow(self):
+        """在当前组合表格新增一条普通持仓行。"""
+        cPortfolio = self._SelectedPortfolio()
+        if cPortfolio is None:
+            cPortfolio = self._FirstPortfolio()
+        if cPortfolio is None:
+            QMessageBox.warning(self, "无法新增", "当前日期没有可用仓位")
+            return
+        iInsert = len(cPortfolio.rows)
+        for iIndex, cRow in enumerate(cPortfolio.rows):
+            if cRow.bSummary:
+                iInsert = iIndex
+                break
+        cPortfolio.rows.insert(iInsert, PositionRow())
+        self.cDrv.Save()
+        self.RefreshTables()
+
+    def DelRow(self):
+        """删除当前选择的普通持仓行。"""
+        cMap = self._SelectedRowMap()
+        if cMap is None:
+            return
+        cPortfolio, cRow = cMap
+        if cRow.bSummary:
+            QMessageBox.warning(self, "无法删除", "汇总行不能删除")
+            return
+        cPortfolio.rows.remove(cRow)
+        self.cDrv.Save()
+        self.RefreshTables()
+
+    def SaveCell(self, cItem):
+        """保存表格编辑内容到本地数据。"""
+        cTable = self.sender()
+        cMap = self._SelectedRowMap(cItem.row(), cTable)
+        if cMap is None:
+            return
+        _, cRow = cMap
+        if cRow.bSummary:
+            return
+
+        iCol = cItem.column()
+        sText = cItem.text().strip()
+        if iCol == 0:
+            cRow.sector = sText
+        elif iCol == 1:
+            cRow.name = sText
+        elif iCol == 2:
+            cRow.action = sText
+        elif iCol == 3:
+            cRow.before = self._ParseAmount(sText)
+        elif iCol == 4:
+            cRow.after = self._ParseAmount(sText)
+        elif iCol == 5:
+            cRow.change = sText
+        elif iCol == 6:
+            cRow.note = sText
+        else:
+            return
+        self.cDrv.Save()
+        self._UpdatePieForTable(cTable)
+
+    def RefreshTables(self):
+        """按账户和仓位刷新多个独立表格。"""
+        self._ClearContent()
+        self.cTableRowMap = {}
+        self.cTablePortfolioMap = {}
+        self.cSelectedTable = None
+
+        cRecord = self._CurrentRecord()
+        if cRecord is None:
+            self.cContentLayout.addWidget(QLabel("暂无记录"))
+            return
+
+        for cAccount in cRecord.accounts:
+            for cPortfolio in cAccount.portfolios:
+                self._AddPortfolioSection(cAccount, cPortfolio)
+
+    def _AddPortfolioSection(self, cAccount, cPortfolio):
+        """新增一个账户-仓位独立展示区。"""
+        cSection = QFrame()
+        cSection.setFrameShape(QFrame.StyledPanel)
+        cSection.setLineWidth(1)
+        cSectionLayout = QVBoxLayout(cSection)
+
+        sTitle = f"{cAccount.name}"
+        if cPortfolio.name != "默认":
+            sTitle += f" - {cPortfolio.name}"
+        fTotal = cPortfolio.total or cAccount.total
+        if fTotal:
+            sTitle += f" / {self._FmtAmount(fTotal)}"
+        cTitle = QLabel(sTitle)
+        cTitle.setStyleSheet("font-size: 16px; font-weight: 600;")
+        cSectionLayout.addWidget(cTitle)
+
+        cBodyLayout = QHBoxLayout()
+        cTable = self._BuildPortfolioTable(cPortfolio)
+        cPie = PieChartWidget()
+        cPie.SetItems(self._BuildPieItems(cPortfolio))
+        cTable.cPieChart = cPie
+        cBodyLayout.addWidget(cTable, 1)
+        cBodyLayout.addWidget(cPie)
+        cSectionLayout.addLayout(cBodyLayout)
+        self.cContentLayout.addWidget(cSection)
+
+    def _ShowPreviewDialog(self, cPath, sContent):
+        """显示同步预览内容。"""
+        cDialog = QDialog(self)
+        cDialog.setWindowTitle("同步预览")
+        cDialog.resize(980, 720)
+
+        cLayout = QVBoxLayout(cDialog)
+        cPathLabel = QLabel(f"预览文件: {cPath}")
+        cPathLabel.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        cLayout.addWidget(cPathLabel)
+
+        cTextEdit = QTextEdit()
+        cTextEdit.setReadOnly(True)
+        cTextEdit.setPlainText(sContent)
+        cTextEdit.setLineWrapMode(QTextEdit.NoWrap)
+        cLayout.addWidget(cTextEdit)
+
+        cButtonLayout = QHBoxLayout()
+        cButtonLayout.addStretch()
+        cCloseBtn = QPushButton("关闭")
+        cCloseBtn.clicked.connect(cDialog.accept)
+        cButtonLayout.addWidget(cCloseBtn)
+        cLayout.addLayout(cButtonLayout)
+
+        cDialog.exec()
+
+    def _BuildPortfolioTable(self, cPortfolio):
+        """创建单个组合的持仓表格。"""
+        cTable = QTableWidget(0, 7)
+        cTable.setHorizontalHeaderLabels(["板块", "名称", "操作", "前", "后", "变动", "备注"])
+        cTable.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        cTable.setMinimumHeight(120)
+        cTable.setAlternatingRowColors(True)
+        cTable.setStyleSheet(
+            """
+            QTableWidget {
+                background: #ffffff;
+                alternate-background-color: #f7faf9;
+                color: #1f2933;
+                gridline-color: #d7dee4;
+                selection-background-color: #d9f0ed;
+                selection-color: #102a2a;
+            }
+            QTableWidget::item:selected {
+                background: #d9f0ed;
+                color: #102a2a;
+            }
+            QHeaderView::section {
+                background: #eef3f2;
+                color: #1f2933;
+                border: 1px solid #d7dee4;
+                padding: 4px;
+                font-weight: 600;
+            }
+            """
+        )
+        cTable.itemChanged.connect(self.SaveCell)
+        cTable.itemSelectionChanged.connect(lambda cTable=cTable: self._SetSelectedTable(cTable))
+        cTable.cellClicked.connect(lambda iRow, iCol, cTable=cTable: self._SetSelectedTable(cTable))
+
+        self.cTableRowMap[cTable] = []
+        self.cTablePortfolioMap[cTable] = cPortfolio
+        cTable.blockSignals(True)
+        for cRow in cPortfolio.rows:
+            self.cTableRowMap[cTable].append((cPortfolio, cRow))
+            iRow = cTable.rowCount()
+            cTable.insertRow(iRow)
+            cValues = [
+                cRow.sector,
+                cRow.name,
+                cRow.action,
+                self._FmtAmount(cRow.before),
+                self._FmtAmount(cRow.after),
+                cRow.change,
+                cRow.note,
+            ]
+            for iCol, sValue in enumerate(cValues):
+                cItem = QTableWidgetItem(sValue)
+                if cRow.bSummary:
+                    cItem.setFlags(cItem.flags() & ~Qt.ItemIsEditable)
+                cTable.setItem(iRow, iCol, cItem)
+        cTable.blockSignals(False)
+        cTable.resizeColumnsToContents()
+        cTable.setFixedHeight(min(420, 70 + max(3, cTable.rowCount()) * 30))
+        return cTable
+
+    def _BuildPieItems(self, cPortfolio):
+        """从组合持仓行生成饼图数据。"""
+        cItems = []
+        for cRow in cPortfolio.rows:
+            if cRow.bSummary:
+                if cRow.name == "子弹":
+                    cItems.append(("子弹", cRow.after))
+                continue
+            sName = cRow.sector or cRow.name or "未命名"
+            cItems.append((sName, cRow.after))
+        return cItems
+
+    def _UpdatePieForTable(self, cTable):
+        """更新表格旁边的饼图。"""
+        if cTable is None or not hasattr(cTable, "cPieChart"):
+            return
+        cPortfolio = self.cTablePortfolioMap.get(cTable)
+        if cPortfolio is not None:
+            cTable.cPieChart.SetItems(self._BuildPieItems(cPortfolio))
+
+    def _SetSelectedTable(self, cTable):
+        """记录当前操作的组合表格。"""
+        self.cSelectedTable = cTable
+
+    def _ClearContent(self):
+        """清空右侧内容区。"""
+        while self.cContentLayout.count():
+            cItem = self.cContentLayout.takeAt(0)
+            cWidget = cItem.widget()
+            if cWidget is not None:
+                cWidget.deleteLater()
+
+    def _CurrentRecord(self):
+        """获取当前选择日期记录。"""
+        iRow = self.cDateList.currentRow()
+        if iRow < 0 or iRow >= len(self.cRecords):
+            return None
+        return self.cRecords[iRow]
+
+    def _SelectedRowMap(self, iRow=None, cTable=None):
+        """获取当前选中表格行对应的仓位和持仓行。"""
+        if cTable is None:
+            cTable = self.cSelectedTable
+        if cTable is None:
+            return None
+        if iRow is None:
+            iRow = cTable.currentRow()
+        cRows = self.cTableRowMap.get(cTable, [])
+        if iRow < 0 or iRow >= len(cRows):
+            return None
+        return cRows[iRow]
+
+    def _SelectedPortfolio(self):
+        """获取当前选中表格对应仓位。"""
+        if self.cSelectedTable is None:
+            return None
+        return self.cTablePortfolioMap.get(self.cSelectedTable)
+
+    def _FirstPortfolio(self):
+        """获取当前日期的第一个仓位。"""
+        cRecord = self._CurrentRecord()
+        if cRecord is None:
+            return None
+        for cAccount in cRecord.accounts:
+            if cAccount.portfolios:
+                return cAccount.portfolios[0]
+        return None
+
+    def _FmtAmount(self, fValue):
+        """格式化表格金额。"""
+        if float(fValue).is_integer():
+            return f"{int(fValue):,}"
+        return f"{fValue:,.2f}"
+
+    def _ParseAmount(self, sValue):
+        """解析用户输入金额。"""
+        sValue = sValue.replace(",", "").strip()
+        if not sValue:
+            return 0.0
+        try:
+            return float(sValue)
+        except ValueError:
+            return 0.0

@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+logs/
+temp/
+resource/finance_records.json
+*.bak-*
