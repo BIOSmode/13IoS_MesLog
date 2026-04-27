@@ -92,7 +92,7 @@ class PieChartWidget(QWidget):
         cPainter.setPen(QPen(QColor(THEME["accent_soft"]), 1))
         cPainter.setBrush(QColor(THEME["panel_alt"]))
         cPainter.drawRoundedRect(self.rect().adjusted(0, 0, -1, -1), 10, 10)
-        cPainter.setPen(QColor(THEME["accent_hover"]))
+        cPainter.setPen(QColor(THEME["accent"]))
         cPainter.drawText(14, 22, "仓位占比")
 
         fTotal = sum(fValue for _, fValue in self.cItems)
@@ -147,20 +147,31 @@ class FinancePage(QWidget):
         """创建页面控件。"""
         cRootLayout = QVBoxLayout(self)
 
-        cToolLayout = QHBoxLayout()
+        self.cToolBar = QFrame()
+        self.cToolBar.setObjectName("toolBarCard")
+        self.cToolBar.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Fixed)
+        cToolLayout = QHBoxLayout(self.cToolBar)
+        cToolLayout.setContentsMargins(8, 4, 8, 4)
+        cToolLayout.setSpacing(6)
         self.cDateEdit = QLineEdit()
+        self.cDateEdit.setObjectName("toolDateEdit")
+        self.cDateEdit.setFixedHeight(30)
         self.cDateEdit.setPlaceholderText(self._TodayText())
         self.cImportBtn = QPushButton("导入 Obsidian")
         self.cPreviewBtn = QPushButton("生成同步预览")
         self.cNewDayBtn = QPushButton("复制最新为新日期")
         self.cAddRowBtn = QPushButton("新增行")
         self.cDelRowBtn = QPushButton("删除行")
+        cDateLabel = QLabel("新日期")
+        cDateLabel.setProperty("toolLabel", "true")
         self.cImportBtn.setProperty("role", "secondary")
         self.cPreviewBtn.setProperty("role", "primary")
         self.cNewDayBtn.setProperty("role", "secondary")
         self.cAddRowBtn.setProperty("role", "secondary")
         self.cDelRowBtn.setProperty("role", "danger")
-        cToolLayout.addWidget(QLabel("新日期"))
+        for cBtn in [self.cImportBtn, self.cPreviewBtn, self.cNewDayBtn, self.cAddRowBtn, self.cDelRowBtn]:
+            cBtn.setFixedHeight(30)
+        cToolLayout.addWidget(cDateLabel)
         cToolLayout.addWidget(self.cDateEdit)
         cToolLayout.addWidget(self.cNewDayBtn)
         cToolLayout.addWidget(self.cAddRowBtn)
@@ -168,7 +179,10 @@ class FinancePage(QWidget):
         cToolLayout.addStretch()
         cToolLayout.addWidget(self.cImportBtn)
         cToolLayout.addWidget(self.cPreviewBtn)
-        cRootLayout.addLayout(cToolLayout)
+        cToolWrapLayout = QHBoxLayout()
+        cToolWrapLayout.addWidget(self.cToolBar, 0, Qt.AlignLeft)
+        cToolWrapLayout.addStretch()
+        cRootLayout.addLayout(cToolWrapLayout)
 
         self.cSplitter = QSplitter(Qt.Horizontal)
         self.cDateList = QListWidget()
@@ -218,13 +232,28 @@ class FinancePage(QWidget):
             QLabel {{
                 color: {THEME["text"]};
             }}
+            QFrame#toolBarCard {{
+                background: {THEME["bg"]};
+                border: 1px solid {THEME["accent_soft"]};
+                border-radius: 10px;
+            }}
+            QLabel[toolLabel="true"] {{
+                color: {THEME["text_muted"]};
+                font-size: 12px;
+                padding: 0 2px 0 2px;
+            }}
             QLineEdit {{
                 background: {THEME["panel_alt"]};
                 color: {THEME["text"]};
                 border: 1px solid {THEME["border"]};
                 border-radius: 6px;
-                padding: 8px 10px;
+                padding: 4px 10px;
                 selection-background-color: {THEME["selection"]};
+            }}
+            QLineEdit#toolDateEdit {{
+                background: {THEME["panel"]};
+                color: {THEME["text"]};
+                border: 1px solid {THEME["accent_soft"]};
             }}
             QLineEdit:focus {{
                 border: 1px solid {THEME["accent"]};
@@ -234,7 +263,7 @@ class FinancePage(QWidget):
                 color: {THEME["text"]};
                 border: 1px solid {THEME["border"]};
                 border-radius: 7px;
-                padding: 8px 14px;
+                padding: 3px 12px;
             }}
             QPushButton:hover {{
                 border: 1px solid {THEME["accent"]};
@@ -585,9 +614,9 @@ class FinancePage(QWidget):
                 border-radius: 10px;
             }}
             QLabel[sectionTitle="true"] {{
-                color: {THEME["accent_hover"]};
-                font-size: 16px;
-                font-weight: 600;
+                color: {THEME["accent"]};
+                font-size: 15px;
+                font-weight: 500;
                 padding: 2px 0 6px 0;
             }}
             """
