@@ -32,6 +32,11 @@ THEME = {
     "panel": "#17181b",
     "panel_alt": "#1d1f23",
     "panel_soft": "#23262b",
+    "table_bg": "#f4ecda",
+    "table_alt": "#e8dcc2",
+    "table_summary": "#d9b86a",
+    "table_text": "#1b160f",
+    "table_text_soft": "#3a3122",
     "border": "#34383f",
     "text": "#f4ead4",
     "text_soft": "#c9bea5",
@@ -50,15 +55,15 @@ class PieChartWidget(QWidget):
     """根据持仓和子弹数据绘制饼状图。"""
 
     COLORS = [
-        QColor("#c8a44f"),
-        QColor("#5f7a9a"),
-        QColor("#6e8f63"),
-        QColor("#9b6b52"),
-        QColor("#8d7a56"),
-        QColor("#4e6975"),
-        QColor("#8a6f8f"),
-        QColor("#71665c"),
-        QColor("#a6997c"),
+        QColor("#ddb965"),
+        QColor("#79a6d2"),
+        QColor("#8ab57d"),
+        QColor("#d08b6e"),
+        QColor("#bda16d"),
+        QColor("#6f9aa8"),
+        QColor("#b18cc0"),
+        QColor("#9a8d80"),
+        QColor("#d3c2a0"),
     ]
 
     def __init__(self, parent=None):
@@ -77,7 +82,9 @@ class PieChartWidget(QWidget):
         """绘制饼图和图例。"""
         cPainter = QPainter(self)
         cPainter.setRenderHint(QPainter.Antialiasing)
-        cPainter.fillRect(self.rect(), QColor(THEME["panel"]))
+        cPainter.setPen(QPen(QColor(THEME["border"]), 1))
+        cPainter.setBrush(QColor(THEME["panel_alt"]))
+        cPainter.drawRoundedRect(self.rect().adjusted(0, 0, -1, -1), 10, 10)
 
         fTotal = sum(fValue for _, fValue in self.cItems)
         if fTotal <= 0:
@@ -97,7 +104,7 @@ class PieChartWidget(QWidget):
         for iIndex, (sName, fValue) in enumerate(self.cItems):
             iSpan = int(round(360 * 16 * fValue / fTotal))
             cPainter.setBrush(self.COLORS[iIndex % len(self.COLORS)])
-            cPainter.setPen(QPen(QColor(THEME["panel"]), 1))
+            cPainter.setPen(QPen(QColor(THEME["panel_alt"]), 2))
             cPainter.drawPie(cPieRect, iStart, -iSpan)
             iStart -= iSpan
 
@@ -693,33 +700,41 @@ class FinancePage(QWidget):
     def _BuildPortfolioTable(self, cPortfolio):
         """创建单个组合的持仓表格。"""
         cTable = QTableWidget(0, 7)
+        cTable.setObjectName("portfolioTable")
         cTable.setHorizontalHeaderLabels(["板块", "名称", "操作", "前", "后", "变动", "备注"])
         cTable.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         cTable.setMinimumHeight(120)
         cTable.setAlternatingRowColors(True)
         cTable.setStyleSheet(
             f"""
-            QTableWidget {
-                background: {THEME["panel_alt"]};
-                alternate-background-color: {THEME["panel_soft"]};
-                color: {THEME["text"]};
+            QTableWidget#portfolioTable {{
+                background: {THEME["table_bg"]};
+                alternate-background-color: {THEME["table_alt"]};
+                color: {THEME["table_text"]};
                 border: 1px solid {THEME["border"]};
                 border-radius: 8px;
                 gridline-color: {THEME["border"]};
-                selection-background-color: {THEME["selection"]};
-                selection-color: {THEME["accent_hover"]};
-            }
-            QTableWidget::item:selected {
-                background: {THEME["selection"]};
-                color: {THEME["accent_hover"]};
-            }
-            QHeaderView::section {
+                selection-background-color: {THEME["accent"]};
+                selection-color: {THEME["table_text"]};
+            }}
+            QTableWidget#portfolioTable::item {{
+                padding: 4px 6px;
+            }}
+            QTableWidget#portfolioTable::item:selected {{
+                background: {THEME["accent"]};
+                color: {THEME["table_text"]};
+            }}
+            QTableWidget#portfolioTable QTableCornerButton::section {{
+                background: {THEME["panel"]};
+                border: 1px solid {THEME["border"]};
+            }}
+            QHeaderView::section {{
                 background: {THEME["panel"]};
                 color: {THEME["accent"]};
                 border: 1px solid {THEME["border"]};
                 padding: 6px 4px;
                 font-weight: 600;
-            }
+            }}
             """
         )
         cTable.itemChanged.connect(self.SaveCell)
@@ -746,11 +761,15 @@ class FinancePage(QWidget):
                 cItem = QTableWidgetItem(sValue)
                 if cRow.bSummary:
                     cItem.setFlags(cItem.flags() & ~Qt.ItemIsEditable)
-                    cItem.setForeground(QColor(THEME["accent_hover"]))
-                    cItem.setBackground(QColor(THEME["accent_soft"]))
+                    cItem.setForeground(QColor(THEME["table_text"]))
+                    cItem.setBackground(QColor(THEME["table_summary"]))
                     cFont = QFont()
                     cFont.setBold(True)
                     cItem.setFont(cFont)
+                else:
+                    cItem.setForeground(QColor(THEME["table_text"]))
+                    cBg = THEME["table_bg"] if iRow % 2 == 0 else THEME["table_alt"]
+                    cItem.setBackground(QColor(cBg))
                 cTable.setItem(iRow, iCol, cItem)
         cTable.blockSignals(False)
         cTable.resizeColumnsToContents()
