@@ -32,11 +32,11 @@ THEME = {
     "panel": "#17181b",
     "panel_alt": "#1d1f23",
     "panel_soft": "#23262b",
-    "table_bg": "#f4ecda",
-    "table_alt": "#e8dcc2",
-    "table_summary": "#d9b86a",
-    "table_text": "#1b160f",
-    "table_text_soft": "#3a3122",
+    "table_bg": "#231d17",
+    "table_alt": "#2d251d",
+    "table_summary": "#5c471a",
+    "table_text": "#f4ead4",
+    "table_text_soft": "#d3c6aa",
     "border": "#34383f",
     "text": "#f4ead4",
     "text_soft": "#c9bea5",
@@ -72,6 +72,13 @@ class PieChartWidget(QWidget):
         self.cItems = []
         self.setMinimumSize(260, 220)
         self.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+        self.setStyleSheet(
+            f"""
+            background: {THEME["panel_alt"]};
+            border: 1px solid {THEME["accent_soft"]};
+            border-radius: 10px;
+            """
+        )
 
     def SetItems(self, cItems):
         """设置饼图数据。"""
@@ -82,9 +89,11 @@ class PieChartWidget(QWidget):
         """绘制饼图和图例。"""
         cPainter = QPainter(self)
         cPainter.setRenderHint(QPainter.Antialiasing)
-        cPainter.setPen(QPen(QColor(THEME["border"]), 1))
+        cPainter.setPen(QPen(QColor(THEME["accent_soft"]), 1))
         cPainter.setBrush(QColor(THEME["panel_alt"]))
         cPainter.drawRoundedRect(self.rect().adjusted(0, 0, -1, -1), 10, 10)
+        cPainter.setPen(QColor(THEME["accent_hover"]))
+        cPainter.drawText(14, 22, "仓位占比")
 
         fTotal = sum(fValue for _, fValue in self.cItems)
         if fTotal <= 0:
@@ -93,12 +102,12 @@ class PieChartWidget(QWidget):
             return
 
         iLegendWidth = 120
-        iPadding = 12
+        iPadding = 14
         iAvailableWidth = self.width() - iLegendWidth - iPadding * 3
-        iAvailableHeight = self.height() - iPadding * 2
+        iAvailableHeight = self.height() - iPadding * 2 - 18
         iPieSize = max(10, min(iAvailableWidth, iAvailableHeight))
         iPieX = iPadding + max(0, (iAvailableWidth - iPieSize) // 2)
-        iPieY = iPadding + max(0, (iAvailableHeight - iPieSize) // 2)
+        iPieY = iPadding + 18 + max(0, (iAvailableHeight - iPieSize) // 2)
         cPieRect = self.rect().adjusted(iPieX, iPieY, -(self.width() - iPieX - iPieSize), -(self.height() - iPieY - iPieSize))
         iStart = 90 * 16
         for iIndex, (sName, fValue) in enumerate(self.cItems):
@@ -109,7 +118,7 @@ class PieChartWidget(QWidget):
             iStart -= iSpan
 
         iLegendX = self.width() - 106
-        iLegendY = 18
+        iLegendY = 38
         cPainter.setPen(QColor(THEME["text"]))
         for iIndex, (sName, fValue) in enumerate(self.cItems[:8]):
             cColor = self.COLORS[iIndex % len(self.COLORS)]
@@ -572,13 +581,14 @@ class FinancePage(QWidget):
             f"""
             QFrame[sectionCard="true"] {{
                 background: {THEME["panel"]};
-                border: 1px solid {THEME["border"]};
+                border: 1px solid {THEME["accent_soft"]};
                 border-radius: 10px;
             }}
             QLabel[sectionTitle="true"] {{
                 color: {THEME["accent_hover"]};
                 font-size: 16px;
                 font-weight: 600;
+                padding: 2px 0 6px 0;
             }}
             """
         )
@@ -711,27 +721,27 @@ class FinancePage(QWidget):
                 background: {THEME["table_bg"]};
                 alternate-background-color: {THEME["table_alt"]};
                 color: {THEME["table_text"]};
-                border: 1px solid {THEME["border"]};
+                border: 1px solid {THEME["accent_soft"]};
                 border-radius: 8px;
                 gridline-color: {THEME["border"]};
                 selection-background-color: {THEME["accent"]};
-                selection-color: {THEME["table_text"]};
+                selection-color: #1b160f;
             }}
             QTableWidget#portfolioTable::item {{
                 padding: 4px 6px;
             }}
             QTableWidget#portfolioTable::item:selected {{
                 background: {THEME["accent"]};
-                color: {THEME["table_text"]};
+                color: #1b160f;
             }}
             QTableWidget#portfolioTable QTableCornerButton::section {{
                 background: {THEME["panel"]};
-                border: 1px solid {THEME["border"]};
+                border: 1px solid {THEME["accent_soft"]};
             }}
             QHeaderView::section {{
                 background: {THEME["panel"]};
                 color: {THEME["accent"]};
-                border: 1px solid {THEME["border"]};
+                border: 1px solid {THEME["accent_soft"]};
                 padding: 6px 4px;
                 font-weight: 600;
             }}
