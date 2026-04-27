@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QListWidget,
     QMessageBox,
+    QMenu,
     QPushButton,
     QScrollArea,
     QSizePolicy,
@@ -125,6 +126,7 @@ class FinancePage(QWidget):
 
         self.cSplitter = QSplitter(Qt.Horizontal)
         self.cDateList = QListWidget()
+        self.cDateList.setContextMenuPolicy(Qt.CustomContextMenu)
         self.cSplitter.addWidget(self.cDateList)
 
         self.cScrollArea = QScrollArea()
@@ -144,6 +146,7 @@ class FinancePage(QWidget):
         self.cAddRowBtn.clicked.connect(self.AddRow)
         self.cDelRowBtn.clicked.connect(self.DelRow)
         self.cDateList.currentRowChanged.connect(self.RefreshTables)
+        self.cDateList.customContextMenuRequested.connect(self.ShowDateContextMenu)
 
     def RefreshData(self):
         """刷新所有记录。"""
@@ -217,6 +220,36 @@ class FinancePage(QWidget):
             self.RefreshData()
         except Exception as cErr:
             QMessageBox.critical(self, "新增失败", str(cErr))
+
+    def ShowDateContextMenu(self, cPos):
+        """显示日期列表右键菜单。"""
+        cItem = self.cDateList.itemAt(cPos)
+        if cItem is None:
+            return
+        self.cDateList.setCurrentItem(cItem)
+        cMenu = QMenu(self)
+        cDeleteAction = cMenu.addAction("删除该日期")
+        cAction = cMenu.exec(self.cDateList.mapToGlobal(cPos))
+        if cAction == cDeleteAction:
+            self.DeleteSelectedDate()
+
+    def DeleteSelectedDate(self):
+        """删除当前选中日期。"""
+        cItem = self.cDateList.currentItem()
+        if cItem is None:
+            return
+        sDate = cItem.text().strip()
+        iRet = QMessageBox.question(
+            self,
+            "确认删除日期",
+            f"确认删除日期 {sDate} 的本地记录？\n删除后需要重新生成同步预览并确认同步，Obsidian 原文档才会真正删除该日期。",
+        )
+        if iRet != QMessageBox.Yes:
+            return
+        if not self.cDrv.DeleteRecordByDate(sDate):
+            QMessageBox.warning(self, "删除失败", f"未找到日期 {sDate} 的记录")
+            return
+        self.RefreshData()
 
     def AddRow(self):
         """在当前组合表格新增一条普通持仓行。"""

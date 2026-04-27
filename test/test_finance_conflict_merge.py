@@ -97,6 +97,45 @@ class TestFinanceConflictMerge(unittest.TestCase):
         self.assertTrue(cReport.bHasConflict)
         self.assertTrue(len(cReport.items) >= 1)
 
+    def test_delete_record_by_date_marks_unsynced_changes(self):
+        """删除日期后应标记本地未同步。"""
+        cDrv = FinanceDrv.__new__(FinanceDrv)
+        cDrv.cRecords = [BuildRecord("2026-4-24", 12000), BuildRecord("2026-4-25", 13000)]
+        cDrv.cMeta = cDrv._DefaultMeta()
+        cDrv.Save = lambda: None
+
+        bDeleted = cDrv.DeleteRecordByDate("2026-4-24")
+
+        self.assertTrue(bDeleted)
+        self.assertFalse(cDrv.HasDate("2026-4-24"))
+        self.assertTrue(cDrv.cMeta["bHasUnsyncedChanges"])
+
+    def test_delete_record_by_date_returns_false_when_missing(self):
+        """删除不存在日期时返回 False。"""
+        cDrv = FinanceDrv.__new__(FinanceDrv)
+        cDrv.cRecords = [BuildRecord("2026-4-24", 12000)]
+        cDrv.cMeta = cDrv._DefaultMeta()
+        cDrv.Save = lambda: None
+
+        bDeleted = cDrv.DeleteRecordByDate("2026-4-26")
+
+        self.assertFalse(bDeleted)
+        self.assertEqual(len(cDrv.cRecords), 1)
+
+    def test_deleted_date_disappears_from_preview_render(self):
+        """删除日期后，预览内容不再包含该日期。"""
+        cDrv = FinanceDrv.__new__(FinanceDrv)
+        cDrv.cParser = FinanceMarkdownParser()
+        cDrv.cRecords = [BuildRecord("2026-4-24", 12000), BuildRecord("2026-4-25", 13000)]
+        cDrv.cMeta = cDrv._DefaultMeta()
+        cDrv.Save = lambda: None
+
+        cDrv.DeleteRecordByDate("2026-4-24")
+        sContent = cDrv.cParser.Render(cDrv.cRecords)
+
+        self.assertNotIn("# 2026-4-24", sContent)
+        self.assertIn("# 2026-4-25", sContent)
+
 
 if __name__ == "__main__":
     unittest.main()

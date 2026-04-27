@@ -356,6 +356,15 @@ class FinanceDrv:
         """返回所有每日记录。"""
         return self.cRecords
 
+    def DeleteRecordByDate(self, sDate):
+        """删除指定日期记录。"""
+        iBeforeCount = len(self.cRecords)
+        self.cRecords = [cRecord for cRecord in self.cRecords if cRecord.date != sDate]
+        if len(self.cRecords) == iBeforeCount:
+            return False
+        self.MarkLocalChanged()
+        return True
+
     def HasDate(self, sDate):
         """判断指定日期是否已存在。"""
         return any(cRecord.date == sDate for cRecord in self.cRecords)
