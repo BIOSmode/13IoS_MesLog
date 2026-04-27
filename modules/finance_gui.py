@@ -1,5 +1,7 @@
 """理财追踪页面 GUI。"""
 
+from datetime import datetime
+
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import (
@@ -103,7 +105,7 @@ class FinancePage(QWidget):
 
         cToolLayout = QHBoxLayout()
         self.cDateEdit = QLineEdit()
-        self.cDateEdit.setPlaceholderText("2026-4-27")
+        self.cDateEdit.setPlaceholderText(self._TodayText())
         self.cImportBtn = QPushButton("导入 Obsidian")
         self.cPreviewBtn = QPushButton("生成同步预览")
         self.cSyncBtn = QPushButton("确认同步")
@@ -187,8 +189,8 @@ class FinancePage(QWidget):
         """复制最新记录作为新日期。"""
         sDate = self.cDateEdit.text().strip()
         if not sDate:
-            QMessageBox.warning(self, "缺少日期", "请填写新日期")
-            return
+            sDate = self._TodayText()
+            self.cDateEdit.setText(sDate)
         try:
             self.cDrv.CloneLatestAsDate(sDate)
             self.RefreshData()
@@ -468,3 +470,8 @@ class FinancePage(QWidget):
             return float(sValue)
         except ValueError:
             return 0.0
+
+    def _TodayText(self):
+        """获取今天日期文本。"""
+        cToday = datetime.now()
+        return f"{cToday.year}-{cToday.month}-{cToday.day}"
